@@ -25,13 +25,21 @@ input{flex:1;padding:12px;border-radius:12px;border:0;font-size:16px}
 const SHORTCUTS = ["Route planen","Nachricht senden"]; // Namen deiner Kurzbefehle
 let KEY = localStorage.getItem("gkey")||"";
 let MODEL = localStorage.getItem("gmodel")||"gemini-flash-latest";
-let pending = null, hist = [];
+let pending = null, hist = [], viaVoice=false;
+let VOICE = localStorage.getItem("gvoice")||"";
+let VOICEON = localStorage.getItem("gvoiceon")!=="0";
 const log=document.getElementById("log"), conf=document.getElementById("conf");
 function add(t,c){const d=document.createElement("div");d.className="m "+c;d.textContent=t;log.appendChild(d);log.scrollTop=log.scrollHeight}
-function speak(t){try{speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(t);u.lang="de-DE";speechSynthesis.speak(u)}catch(e){}}
+function pickVoice(){const vs=speechSynthesis.getVoices();return vs.find(v=>v.name===VOICE)||vs.find(v=>v.lang.startsWith("de")&&/martin|markus|male|männlich/i.test(v.name))||vs.find(v=>v.lang.startsWith("de"))||null}
+function speak(t){if(!viaVoice||!VOICEON)return;try{speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(t);const v=pickVoice();if(v){u.voice=v;u.lang=v.lang}else u.lang="de-DE";u.rate=1.0;u.pitch=0.85;speechSynthesis.speak(u)}catch(e){}}
 document.getElementById("set").onclick=()=>{
   const k=prompt("Gemini API-Schluessel (bleibt nur auf diesem Geraet):",KEY); if(k!==null){KEY=k.trim();localStorage.setItem("gkey",KEY)}
   const m=prompt("Modell:",MODEL); if(m){MODEL=m.trim();localStorage.setItem("gmodel",MODEL)}
+  VOICEON=confirm("Antworten vorlesen, wenn du per Sprache fragst?\nOK = ja, Abbrechen = nie vorlesen");localStorage.setItem("gvoiceon",VOICEON?"1":"0");
+  if(VOICEON){const vs=speechSynthesis.getVoices().filter(v=>v.lang.startsWith("de")||v.lang.startsWith("en-GB"));
+    const list=vs.map((v,i)=>(i+1)+": "+v.name+" ("+v.lang+")").join("\n");
+    const n=prompt("Stimme waehlen (Nummer) – leer = automatisch:\n"+list,"");
+    if(n&&vs[+n-1]){VOICE=vs[+n-1].name;localStorage.setItem("gvoice",VOICE);viaVoice=true;speak("Hallo, ich bin Jarvis.")}}
 };
 const SYS = `Du bist Jarvis, ein hilfsbereiter Sprachassistent. Antworte kurz auf Deutsch.
 Du darfst NUR diese Aktionen vorschlagen:
@@ -60,7 +68,7 @@ function describe(a){
   if(a.type==="shortcut")return `Kurzbefehl „${a.name}“ starten (Eingabe: ${a.input||"–"})`;
   return null;
 }
-function propose(a){
+function propose(a){if(!viaVoice)speechSynthesis.cancel();
   if(a.type==="shortcut"&&!SHORTCUTS.includes(a.name)){add("Diesen Kurzbefehl darf ich nicht benutzen.","j");return}
   const d=describe(a); if(!d){add("Diese Aktion ist nicht erlaubt.","j");return}
   pending=a; const q=`Soll ich das tun? ${d}`;
@@ -84,9 +92,9 @@ else{const rec=new SR();rec.lang="de-DE";rec.interimResults=false;
   rec.onresult=e=>{const t=e.results[0][0].transcript.trim().toLowerCase();
     if(pending&&/^(ja|okay|ok|mach das|starten)/.test(t)){run(true)}
     else if(pending&&/^(nein|abbrechen|stopp)/.test(t)){run(false)}
-    else ask(e.results[0][0].transcript)};
+    else {viaVoice=true;ask(e.results[0][0].transcript)}};
   rec.onend=()=>mic.classList.remove("on");
-  mic.onclick=()=>{speechSynthesis.cancel();mic.classList.add("on");rec.start()}}
-document.getElementById("send").onclick=()=>{const i=document.getElementById("txt");if(i.value.trim()){ask(i.value.trim());i.value=""}};
+  mic.onclick=()=>{viaVoice=true;speechSynthesis.cancel();mic.classList.add("on");rec.start()}}
+document.getElementById("send").onclick=()=>{viaVoice=false;speechSynthesis.cancel();const i=document.getElementById("txt");if(i.value.trim()){ask(i.value.trim());i.value=""}};
 add("Hallo, ich bin Jarvis. Tippe auf ⚙️ für den Schlüssel, dann auf 🎤.","j");
 </script></body></html>
