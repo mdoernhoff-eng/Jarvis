@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="de"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Jarvis</title>
+<style>
+body{margin:0;background:#0b0f1a;color:#e8eefc;font-family:-apple-system,sans-serif;display:flex;flex-direction:column;height:100vh}
+#log{flex:1;overflow:auto;padding:16px}
+.m{margin:8px 0;padding:10px 14px;border-radius:14px;max-width:85%;line-height:1.4}
+.u{background:#2b3a67;margin-left:auto}.j{background:#16213e}
+#bar{padding:12px;display:flex;gap:8px;flex-wrap:wrap;justify-content:center}
+button{border:0;border-radius:14px;padding:14px 18px;font-size:17px;color:#fff;background:#3b6cff}
+#mic{width:100%;font-size:20px;padding:20px}#mic.on{background:#e03b3b}
+.ja{background:#1faa59}.nein{background:#777}
+input{flex:1;padding:12px;border-radius:12px;border:0;font-size:16px}
+</style></head><body>
+<div id="log"></div>
+<div id="bar">
+<div id="conf" style="display:none;width:100%;text-align:center"></div>
+<button id="mic">🎤 Sprechen</button>
+<input id="txt" placeholder="oder tippen…"><button id="send">Senden</button>
+<button id="set" style="background:#444">⚙️</button>
+</div>
+<script>
+const SHORTCUTS = ["Route planen","Nachricht senden"]; // Namen deiner Kurzbefehle
+let KEY = localStorage.getItem("gkey")||"";
+let MODEL = localStorage.getItem("gmodel")||"gemini-flash-latest";
+let pending = null, hist = [];
+const log=document.getElementById("log"), conf=document.getElementById("conf");
+function add(t,c){const d=document.createElement("div");d.className="m "+c;d.textContent=t;log.appendChild(d);log.scrollTop=log.scrollHeight}
+function speak(t){try{speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(t);u.lang="de-DE";speechSynthesis.speak(u)}catch(e){}}
+document.getElementById("set").onclick=()=>{
+  const k=prompt("Gemini API-Schluessel (bleibt nur auf diesem Geraet):",KEY); if(k!==null){KEY=k.trim();localStorage.setItem("gkey",KEY)}
+  const m=prompt("Modell:",MODEL); if(m){MODEL=m.trim();localStorage.setItem("gmodel",MODEL)}
+};
+const SYS = `Du bist Jarvis, ein hilfsbereiter Sprachassistent. Antworte kurz auf Deutsch.
+Du darfst NUR diese Aktionen vorschlagen:
+- {"type":"route","ziel":"<Adresse oder Ort>"} (Route in Apple Karten)
+- {"type":"shortcut","name":"<einer von: ${SHORTCUTS.join(", ")}>","input":"<Text>"}
+Niemals Zahlungen, Banking, Einkaeufe oder Geld. Wenn so etwas verlangt wird, lehne ab.
+Antworte ausschliesslich als JSON: {"say":"<was du sagst>","action":null oder eine Aktion}.`;
+async function ask(text){
+  if(!KEY){add("Bitte zuerst ⚙️ antippen und den Gemini-Schluessel eingeben.","j");return}
+  add(text,"u"); hist.push({role:"user",parts:[{text}]});
+  try{
+    const r=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent`,{
+      method:"POST",headers:{"Content-Type":"application/json","x-goog-api-key":KEY},
+      body:JSON.stringify({systemInstruction:{parts:[{text:SYS}]},contents:hist.slice(-12),generationConfig:{responseMimeType:"application/json"}})});
+    const j=await r.json();
+    if(!r.ok){add("Fehler: "+(j.error&&j.error.message||r.status),"j");return}
+    const raw=j.candidates[0].content.parts[0].text;
+    hist.push({role:"model",parts:[{text:raw}]});
+    let o;try{o=JSON.parse(raw)}catch(e){o={say:raw,action:null}}
+    add(o.say,"j"); speak(o.say);
+    if(o.action) propose(o.action);
+  }catch(e){add("Verbindungsfehler: "+e.message,"j")}
+}
+function describe(a){
+  if(a.type==="route")return `Route in Apple Karten nach „${a.ziel}“ öffnen`;
+  if(a.type==="shortcut")return `Kurzbefehl „${a.name}“ starten (Eingabe: ${a.input||"–"})`;
+  return null;
+}
+function propose(a){
+  if(a.type==="shortcut"&&!SHORTCUTS.includes(a.name)){add("Diesen Kurzbefehl darf ich nicht benutzen.","j");return}
+  const d=describe(a); if(!d){add("Diese Aktion ist nicht erlaubt.","j");return}
+  pending=a; const q=`Soll ich das tun? ${d}`;
+  conf.style.display="block";
+  conf.innerHTML="";conf.append(q);
+  const y=document.createElement("button");y.textContent="Ja";y.className="ja";y.onclick=()=>run(true);
+  const n=document.createElement("button");n.textContent="Nein";n.className="nein";n.onclick=()=>run(false);
+  const w=document.createElement("div");w.style.margin="8px";w.append(y," ",n);conf.append(w);
+  speak(q);
+}
+function run(ok){
+  const a=pending; pending=null; conf.style.display="none";
+  if(!ok||!a){add("Okay, abgebrochen.","j");return}
+  add("Gestartet.","j");
+  if(a.type==="route") location.href="https://maps.apple.com/?dirflg=d&daddr="+encodeURIComponent(a.ziel);
+  if(a.type==="shortcut") location.href="shortcuts://run-shortcut?name="+encodeURIComponent(a.name)+"&input=text&text="+encodeURIComponent(a.input||"");
+}
+const SR=window.SpeechRecognition||window.webkitSpeechRecognition; const mic=document.getElementById("mic");
+if(!SR){mic.textContent="Kein Mikrofon-Support – bitte tippen";mic.disabled=true}
+else{const rec=new SR();rec.lang="de-DE";rec.interimResults=false;
+  rec.onresult=e=>{const t=e.results[0][0].transcript.trim().toLowerCase();
+    if(pending&&/^(ja|okay|ok|mach das|starten)/.test(t)){run(true)}
+    else if(pending&&/^(nein|abbrechen|stopp)/.test(t)){run(false)}
+    else ask(e.results[0][0].transcript)};
+  rec.onend=()=>mic.classList.remove("on");
+  mic.onclick=()=>{speechSynthesis.cancel();mic.classList.add("on");rec.start()}}
+document.getElementById("send").onclick=()=>{const i=document.getElementById("txt");if(i.value.trim()){ask(i.value.trim());i.value=""}};
+add("Hallo, ich bin Jarvis. Tippe auf ⚙️ für den Schlüssel, dann auf 🎤.","j");
+</script></body></html>
